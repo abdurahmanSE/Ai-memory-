@@ -8,6 +8,7 @@ import {
   Loader2,
   Plus,
   Share2,
+  Trash2,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
@@ -128,6 +129,8 @@ function MemoryWorkspace() {
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedMemoryIds, setSelectedMemoryIds] = useState<Set<string>>(() => new Set());
   const [sharingSelected, setSharingSelected] = useState(false);
+  const [deletingSelected, setDeletingSelected] = useState(false);
+  const [confirmingDeleteSelected, setConfirmingDeleteSelected] = useState(false);
   const cleanedSamplesRef = useRef<Set<string>>(new Set());
 
   // Sync themePreference to <html> class & localStorage
@@ -185,6 +188,7 @@ function MemoryWorkspace() {
         setExpandedMemoryId(null);
         setSelectionMode(false);
         setSelectedMemoryIds(new Set());
+        setConfirmingDeleteSelected(false);
         setActiveTab('memories');
       }
 
@@ -272,6 +276,7 @@ function MemoryWorkspace() {
     if (tab !== 'memories') {
       setSelectionMode(false);
       setSelectedMemoryIds(new Set());
+      setConfirmingDeleteSelected(false);
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -279,10 +284,12 @@ function MemoryWorkspace() {
   function handleEnterSelectionMode(memory: MemoryRecord) {
     setSelectionMode(true);
     setExpandedMemoryId(null);
+    setConfirmingDeleteSelected(false);
     setSelectedMemoryIds(new Set([memory.id]));
   }
 
   function handleToggleSelectMemory(memory: MemoryRecord) {
+    setConfirmingDeleteSelected(false);
     setSelectedMemoryIds((prev) => {
       const next = new Set(prev);
       if (next.has(memory.id)) {
@@ -295,12 +302,63 @@ function MemoryWorkspace() {
   }
 
   function handleSelectAllMemories() {
+    setConfirmingDeleteSelected(false);
     setSelectedMemoryIds(new Set(photoMemories.map((m) => m.id)));
   }
 
   function handleCancelSelectionMode() {
     setSelectionMode(false);
+    setConfirmingDeleteSelected(false);
     setSelectedMemoryIds(new Set());
+  }
+
+  async function handleDeleteSelectedMemories() {
+    if (selectedMemoriesList.length === 0 || deletingSelected) return;
+    setDeletingSelected(true);
+    setNotice(null);
+
+    try {
+      const targets = [...selectedMemoriesList];
+      const results = await Promise.allSettled(
+        targets.map((memory) => deleteMemoryDocument(memory))
+      );
+
+      let deletedCount = 0;
+      const failedIds = new Set<string>();
+      results.forEach((result, idx) => {
+        if (result.status === 'fulfilled') {
+          deletedCount += 1;
+          if (expandedMemoryId === targets[idx].id) {
+            setExpandedMemoryId(null);
+          }
+        } else {
+          failedIds.add(targets[idx].id);
+        }
+      });
+
+      if (failedIds.size === 0) {
+        handleCancelSelectionMode();
+        setNotice({
+          kind: 'success',
+          message:
+            deletedCount === 1
+              ? 'تم حذف الصورة والذكرى بنجاح.'
+              : `تم حذف ${deletedCount} صور وذكريات بنجاح.`,
+        });
+      } else {
+        setConfirmingDeleteSelected(false);
+        setSelectedMemoryIds(failedIds);
+        setNotice({
+          kind: 'warning',
+          message:
+            deletedCount > 0
+              ? `تم حذف ${deletedCount} صور، وتعذر حذف ${failedIds.size}.`
+              : 'تعذر حذف الصور المحددة حاليًا.',
+        });
+      }
+    } finally {
+      setDeletingSelected(false);
+    }
   }
 
   async function handleShareSelectedMemories() {
@@ -875,41 +933,82 @@ function MemoryWorkspace() {
                           aria-hidden="true"
                         />
                         <span className="text-xs sm:text-sm font-bold text-blue-900 dark:text-blue-200 font-tabular whitespace-nowrap">
-                          {validSelectedIds.size} محددة
+                          {confirmingDeleteSelected
+                            ? `حذف ${validSelectedIds.size}؟`
+                            : `${validSelectedIds.size} محددة`}
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-                        <button
-                          type="button"
-                          disabled={validSelectedIds.size === 0 || sharingSelected}
-                          onClick={() => void handleShareSelectedMemories()}
-                          className="min-h-[36px] px-3 py-1.5 inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-white bg-gradient-to-l from-blue-700 to-indigo-600 hover:from-blue-800 hover:to-indigo-700 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
-                        >
-                          {sharingSelected ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                          ) : (
-                            <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
-                          )}
-                          <span>{sharingSelected ? 'جاري التجهيز...' : 'مشاركة'}</span>
-                        </button>
+                      {confirmingDeleteSelected ? (
+                        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                          <button
+                            type="button"
+                            disabled={deletingSelected || validSelectedIds.size === 0}
+                            onClick={() => void handleDeleteSelectedMemories()}
+                            className="min-h-[36px] px-3 py-1.5 inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+                          >
+                            {deletingSelected ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                            ) : (
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            )}
+                            <span>{deletingSelected ? 'جاري الحذف...' : 'تأكيد الحذف'}</span>
+                          </button>
 
-                        <button
-                          type="button"
-                          onClick={handleSelectAllMemories}
-                          className="min-h-[36px] px-3 py-1.5 inline-flex items-center justify-center text-xs font-semibold text-blue-800 dark:text-blue-200 bg-white/85 dark:bg-slate-800 border border-blue-200 dark:border-blue-800 hover:bg-blue-50 dark:hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                        >
-                          تحديد الكل
-                        </button>
+                          <button
+                            type="button"
+                            disabled={deletingSelected}
+                            onClick={() => setConfirmingDeleteSelected(false)}
+                            className="min-h-[36px] px-3 py-1.5 inline-flex items-center justify-center text-xs font-medium text-slate-700 dark:text-slate-300 bg-white/75 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            تراجع
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                          <button
+                            type="button"
+                            disabled={validSelectedIds.size === 0 || sharingSelected || deletingSelected}
+                            onClick={() => void handleShareSelectedMemories()}
+                            className="min-h-[36px] px-3 py-1.5 inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-white bg-gradient-to-l from-blue-700 to-indigo-600 hover:from-blue-800 hover:to-indigo-700 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+                          >
+                            {sharingSelected ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                            ) : (
+                              <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            )}
+                            <span>{sharingSelected ? 'جاري التجهيز...' : 'مشاركة'}</span>
+                          </button>
 
-                        <button
-                          type="button"
-                          onClick={handleCancelSelectionMode}
-                          className="min-h-[36px] px-3 py-1.5 inline-flex items-center justify-center text-xs font-medium text-slate-700 dark:text-slate-300 bg-white/75 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                        >
-                          إلغاء
-                        </button>
-                      </div>
+                          <button
+                            type="button"
+                            disabled={validSelectedIds.size === 0 || sharingSelected || deletingSelected}
+                            onClick={() => setConfirmingDeleteSelected(true)}
+                            className="min-h-[36px] px-3 py-1.5 inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>حذف</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={deletingSelected}
+                            onClick={handleSelectAllMemories}
+                            className="min-h-[36px] px-3 py-1.5 inline-flex items-center justify-center text-xs font-semibold text-blue-800 dark:text-blue-200 bg-white/85 dark:bg-slate-800 border border-blue-200 dark:border-blue-800 hover:bg-blue-50 dark:hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            تحديد الكل
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={deletingSelected}
+                            onClick={handleCancelSelectionMode}
+                            className="min-h-[36px] px-3 py-1.5 inline-flex items-center justify-center text-xs font-medium text-slate-700 dark:text-slate-300 bg-white/75 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            إلغاء
+                          </button>
+                        </div>
+                      )}
                     </motion.div>
                   )}
                 </AnimatePresence>

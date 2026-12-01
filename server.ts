@@ -1706,10 +1706,51 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
-    app.get(/^\/(?!api\/).*/, (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+    const findProductionDistDir = (): string | null => {
+      const candidates = [
+        path.resolve(__dirname, 'dist'),
+        path.resolve(process.cwd(), 'dist'),
+        path.resolve(__dirname, '..', 'dist'),
+      ];
+      for (const candidate of candidates) {
+        if (fs.existsSync(path.join(candidate, 'index.html'))) {
+          return candidate;
+        }
+      }
+      return null;
+    };
+
+    let distDir = findProductionDistDir();
+    if (!distDir) {
+      const targetDistDir = path.resolve(__dirname, 'dist');
+      console.warn(
+        `Production frontend bundle not found at ${targetDistDir}; running Vite build automatically...`
+      );
+      const { build } = await import('vite');
+      await build({
+        root: __dirname,
+        build: {
+          outDir: targetDistDir,
+          emptyOutDir: true,
+        },
+      });
+      distDir = findProductionDistDir() ?? targetDistDir;
+    }
+
+    const indexHtmlPath = path.join(distDir, 'index.html');
+    app.use(express.static(distDir, { index: 'index.html' }));
+    app.get(/^\/(?!api\/).*/, (_req: Request, res: Response, next: NextFunction) => {
+      if (!fs.existsSync(indexHtmlPath)) {
+        res
+          .status(500)
+          .send('Frontend build not found (dist/index.html). Please run "npm run build".');
+        return;
+      }
+      res.sendFile(indexHtmlPath, (err) => {
+        if (err) {
+          next(err);
+        }
+      });
     });
   }
 
