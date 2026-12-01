@@ -1,0 +1,179 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private profile and preferences record for an authenticated AI Memory user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name.",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "User email address (private PII).",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "bio": {
+          "type": "string",
+          "description": "Short personal archive note or bio.",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "themePreference": {
+          "type": "string",
+          "description": "Preferred UI theme mode.",
+          "enum": ["light", "dark", "system"]
+        },
+        "defaultAutoOrganize": {
+          "type": "boolean",
+          "description": "Whether AI auto-organization is enabled by default when creating memories."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "bio",
+        "themePreference",
+        "defaultAutoOrganize",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Memory": {
+      "title": "Memory",
+      "description": "A personal memory entry with category, optional location and image, favorite flag, and AI-generated summary, mood, and keywords.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Short memory title.",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "description": "Full memory description text.",
+          "minLength": 5,
+          "maxLength": 2000
+        },
+        "memoryDate": {
+          "type": "string",
+          "format": "date",
+          "description": "Date of the memory in YYYY-MM-DD format.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$"
+        },
+        "category": {
+          "type": "string",
+          "description": "Memory category.",
+          "enum": ["شخصي", "سفر", "عمل", "عائلة", "دراسة", "أخرى"]
+        },
+        "location": {
+          "type": "string",
+          "description": "Optional place or city name.",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "isFavorite": {
+          "type": "boolean",
+          "description": "Whether the memory is starred/pinned as a favorite."
+        },
+        "imageUrl": {
+          "type": "string",
+          "description": "Optional local server upload URL for an attached image, or empty string.",
+          "minLength": 0,
+          "maxLength": 512,
+          "pattern": "^(|/api/uploads/[a-zA-Z0-9_\\-]+\\.(jpg|jpeg|png|webp))$"
+        },
+        "aiSummary": {
+          "type": "string",
+          "description": "AI-generated concise summary of the memory, or empty string if unavailable.",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "aiMood": {
+          "type": "string",
+          "description": "AI-extracted overall mood or tone of the memory (up to 40 chars).",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "keywords": {
+          "type": "array",
+          "description": "AI-extracted keywords list (max 10 items, each up to 60 characters)."
+        },
+        "aiStatus": {
+          "type": "string",
+          "description": "Lifecycle status of AI organization.",
+          "enum": ["pending", "ready", "failed", "skipped"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when memory was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when memory was last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "description",
+        "memoryDate",
+        "category",
+        "location",
+        "isFavorite",
+        "imageUrl",
+        "aiSummary",
+        "aiMood",
+        "keywords",
+        "aiStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and preferences documents keyed by Firebase Auth UID. Strictly owner-only."
+    },
+    "/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/Memory" },
+      "description": "Private personal memory documents owned by an authenticated user."
+    }
+  }
+}

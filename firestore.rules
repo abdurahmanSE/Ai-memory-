@@ -1,0 +1,254 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Primitive helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Validation Blueprint: UserProfile
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'email',
+          'bio',
+          'themePreference',
+          'defaultAutoOrganize',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'bio',
+          'themePreference',
+          'defaultAutoOrganize',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.displayName is string
+        && data.displayName.size() <= 120
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.bio is string
+        && data.bio.size() <= 200
+        && data.themePreference is string
+        && data.themePreference in ['light', 'dark', 'system']
+        && data.defaultAutoOrganize is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: Memory
+    function isValidKeywords(list) {
+      return list is list
+        && list.size() <= 10
+        && (list.size() == 0 || (list[0] is string && list[0].size() >= 1 && list[0].size() <= 60))
+        && (list.size() <= 1 || (list[1] is string && list[1].size() >= 1 && list[1].size() <= 60))
+        && (list.size() <= 2 || (list[2] is string && list[2].size() >= 1 && list[2].size() <= 60))
+        && (list.size() <= 3 || (list[3] is string && list[3].size() >= 1 && list[3].size() <= 60))
+        && (list.size() <= 4 || (list[4] is string && list[4].size() >= 1 && list[4].size() <= 60))
+        && (list.size() <= 5 || (list[5] is string && list[5].size() >= 1 && list[5].size() <= 60))
+        && (list.size() <= 6 || (list[6] is string && list[6].size() >= 1 && list[6].size() <= 60))
+        && (list.size() <= 7 || (list[7] is string && list[7].size() >= 1 && list[7].size() <= 60))
+        && (list.size() <= 8 || (list[8] is string && list[8].size() >= 1 && list[8].size() <= 60))
+        && (list.size() <= 9 || (list[9] is string && list[9].size() >= 1 && list[9].size() <= 60));
+    }
+
+    function isValidMemory(data) {
+      return data.keys().hasAll([
+          'userId',
+          'title',
+          'description',
+          'memoryDate',
+          'category',
+          'location',
+          'isFavorite',
+          'imageUrl',
+          'aiSummary',
+          'aiMood',
+          'keywords',
+          'aiStatus',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'title',
+          'description',
+          'memoryDate',
+          'category',
+          'location',
+          'isFavorite',
+          'imageUrl',
+          'aiSummary',
+          'aiMood',
+          'keywords',
+          'aiStatus',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.userId is string
+        && data.userId == request.auth.uid
+        && isValidId(data.userId)
+        && data.title is string
+        && data.title.size() >= 2
+        && data.title.size() <= 120
+        && data.description is string
+        && data.description.size() >= 5
+        && data.description.size() <= 2000
+        && data.memoryDate is string
+        && data.memoryDate.size() == 10
+        && data.memoryDate.matches('^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$')
+        && data.category is string
+        && data.category in ['شخصي', 'سفر', 'عمل', 'عائلة', 'دراسة', 'أخرى']
+        && data.location is string
+        && data.location.size() <= 80
+        && data.isFavorite is bool
+        && data.imageUrl is string
+        && data.imageUrl.size() <= 512
+        && (data.imageUrl == '' || data.imageUrl.matches('^/api/uploads/[a-zA-Z0-9_\\-]+\\.(jpg|jpeg|png|webp)$'))
+        && data.aiSummary is string
+        && data.aiSummary.size() <= 500
+        && data.aiMood is string
+        && data.aiMood.size() <= 40
+        && isValidKeywords(data.keywords)
+        && data.aiStatus is string
+        && data.aiStatus in ['pending', 'ready', 'failed', 'skipped']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Collection: Private User Profiles (PII isolated, owner-only, list forbidden)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'email',
+          'bio',
+          'themePreference',
+          'defaultAutoOrganize',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // Collection: Personal Memories (strictly private per owner)
+    match /memories/{memoryId} {
+      allow get: if isSignedIn()
+        && isValidId(memoryId)
+        && existing().userId == request.auth.uid;
+
+      // Secure List Query — explicitly enforces ownership on resource.data
+      allow list: if isSignedIn()
+        && resource.data.userId == request.auth.uid;
+
+      allow create: if isVerified()
+        && isValidId(memoryId)
+        && isValidMemory(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      // Action-Based Update Pattern wrapped in isValidMemory
+      allow update: if isVerified()
+        && isValidId(memoryId)
+        && isValidMemory(incoming())
+        && existing().userId == request.auth.uid
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Edit memory fields and refresh/reset AI state
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'description',
+            'memoryDate',
+            'category',
+            'location',
+            'isFavorite',
+            'imageUrl',
+            'aiSummary',
+            'aiMood',
+            'keywords',
+            'aiStatus',
+            'updatedAt'
+          ])
+          ||
+          // Action 2: Apply or retry AI organization output
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'aiSummary',
+            'aiMood',
+            'keywords',
+            'aiStatus',
+            'category',
+            'updatedAt'
+          ])
+          ||
+          // Action 3: Toggle favorite status (and backfill optional defaults if needed)
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'isFavorite',
+            'category',
+            'location',
+            'aiMood',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerified()
+        && isValidId(memoryId)
+        && existing().userId == request.auth.uid;
+    }
+  }
+}

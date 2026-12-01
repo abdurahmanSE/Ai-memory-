@@ -1,0 +1,8 @@
+{
+  "name": "دليل امتحان أولمبياد الباب المفتوح الروسية",
+  "description": "فيديو تفاعلي ودليل شامل للاستعداد لامتحان منحة الباب المفتوح الروسية وتجهيز اللابتوب وقواعد الاختبار.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
