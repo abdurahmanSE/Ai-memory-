@@ -7,6 +7,7 @@ import {
   LayoutGrid,
   Loader2,
   Plus,
+  Share2,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
@@ -39,6 +40,7 @@ import {
   uploadMemoryImage,
 } from './lib/memoriesService.ts';
 import { sanitizeThemePreference } from './lib/validation.ts';
+import { shareSelectedMemories } from './lib/shareMemories.ts';
 import type {
   MemoryCategory,
   MemoryRecord,
@@ -69,6 +71,13 @@ const TAB_LABELS: Record<AppTab, string> = {
   search: 'البحث عن صورة',
   recap: 'قراءة الأرشيف',
   account: 'حسابي',
+};
+
+const TAB_TITLE_ACCENTS: Record<AppTab, string> = {
+  memories: 'text-blue-700 dark:text-blue-400',
+  search: 'text-emerald-700 dark:text-emerald-400',
+  recap: 'text-amber-700 dark:text-amber-400',
+  account: 'text-indigo-700 dark:text-indigo-400',
 };
 
 function resolveEffectiveTheme(pref: ThemePreference): 'light' | 'dark' {
@@ -116,6 +125,9 @@ function MemoryWorkspace() {
   const [notice, setNotice] = useState<NoticeBanner | null>(null);
   const [resendingVerify, setResendingVerify] = useState(false);
   const [checkingVerify, setCheckingVerify] = useState(false);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedMemoryIds, setSelectedMemoryIds] = useState<Set<string>>(() => new Set());
+  const [sharingSelected, setSharingSelected] = useState(false);
   const cleanedSamplesRef = useRef<Set<string>>(new Set());
 
   // Sync themePreference to <html> class & localStorage
@@ -171,6 +183,8 @@ function MemoryWorkspace() {
         setMemories([]);
         setSelectedMemoryId(null);
         setExpandedMemoryId(null);
+        setSelectionMode(false);
+        setSelectedMemoryIds(new Set());
         setActiveTab('memories');
       }
 
@@ -233,6 +247,21 @@ function MemoryWorkspace() {
     [memories]
   );
 
+  const validSelectedIds = useMemo(() => {
+    const valid = new Set<string>();
+    for (const memory of photoMemories) {
+      if (selectedMemoryIds.has(memory.id)) {
+        valid.add(memory.id);
+      }
+    }
+    return valid;
+  }, [photoMemories, selectedMemoryIds]);
+
+  const selectedMemoriesList = useMemo(
+    () => photoMemories.filter((memory) => validSelectedIds.has(memory.id)),
+    [photoMemories, validSelectedIds]
+  );
+
   function handleToggleExpand(memoryId: string) {
     setExpandedMemoryId((prev) => (prev === memoryId ? null : memoryId));
   }
@@ -240,14 +269,74 @@ function MemoryWorkspace() {
   function handleSelectTab(tab: AppTab) {
     setActiveTab(tab);
     setExpandedMemoryId(null);
+    if (tab !== 'memories') {
+      setSelectionMode(false);
+      setSelectedMemoryIds(new Set());
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
-  function handleFocusEmailAuth() {
-    const el = document.getElementById('auth-email-input');
-    if (el instanceof HTMLInputElement) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      el.focus();
+  function handleEnterSelectionMode(memory: MemoryRecord) {
+    setSelectionMode(true);
+    setExpandedMemoryId(null);
+    setSelectedMemoryIds(new Set([memory.id]));
+  }
+
+  function handleToggleSelectMemory(memory: MemoryRecord) {
+    setSelectedMemoryIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(memory.id)) {
+        next.delete(memory.id);
+      } else {
+        next.add(memory.id);
+      }
+      return next;
+    });
+  }
+
+  function handleSelectAllMemories() {
+    setSelectedMemoryIds(new Set(photoMemories.map((m) => m.id)));
+  }
+
+  function handleCancelSelectionMode() {
+    setSelectionMode(false);
+    setSelectedMemoryIds(new Set());
+  }
+
+  async function handleShareSelectedMemories() {
+    if (selectedMemoriesList.length === 0 || sharingSelected) return;
+    setSharingSelected(true);
+    setNotice(null);
+
+    try {
+      const outcome = await shareSelectedMemories(selectedMemoriesList);
+      if (outcome.status === 'shared-native') {
+        handleCancelSelectionMode();
+        setNotice({
+          kind: 'success',
+          message:
+            outcome.count === 1
+              ? 'تمت مشاركة الذكرى بنجاح.'
+              : `تمت مشاركة ${outcome.count} ذكريات بنجاح.`,
+        });
+      } else if (outcome.status === 'copied-clipboard') {
+        handleCancelSelectionMode();
+        setNotice({
+          kind: 'success',
+          message:
+            outcome.count === 1
+              ? 'تم نسخ تفاصيل الذكرى ورابط الصورة إلى الحافظة للمشاركة.'
+              : `تم نسخ تفاصيل ${outcome.count} ذكريات وروابط صورها إلى الحافظة للمشاركة.`,
+        });
+      }
+    } catch (err) {
+      setNotice({
+        kind: 'error',
+        message:
+          err instanceof Error ? err.message : 'تعذر مشاركة الذكريات المختارة حاليًا.',
+      });
+    } finally {
+      setSharingSelected(false);
     }
   }
 
@@ -452,55 +541,40 @@ function MemoryWorkspace() {
 
     setEditingMemory(null);
 
-    if (!payload.autoOrganize) {
-      setNotice({
-        kind: 'success',
-        message: 'تم حفظ الذكرى بنجاح في أرشيفك الخاص.',
-      });
-      return;
-    }
-
     setNotice({
       kind: 'success',
-      message: 'تم حفظ الذكرى بنجاح، وجاري تحليلها وتلخيصها بالذكاء الاصطناعي...',
+      message: payload.autoOrganize
+        ? 'تم حفظ الذكرى بنجاح، وجاري تنظيمها بالذكاء الاصطناعي في الخلفية...'
+        : 'تم حفظ الذكرى بنجاح في أرشيفك الخاص.',
     });
 
-    try {
-      const aiResult = await requestAiOrganization({
-        title: payload.title,
-        description: payload.description,
-        memoryDate: payload.memoryDate,
-        category: payload.category,
-        location: payload.location,
-        imageUrl: finalImageUrl,
-      });
+    if (payload.autoOrganize) {
+      void (async () => {
+        try {
+          const aiResult = await requestAiOrganization({
+            title: payload.title,
+            description: payload.description,
+            memoryDate: payload.memoryDate,
+            category: payload.category,
+            location: payload.location,
+            imageUrl: finalImageUrl,
+          });
 
-      await updateMemoryAiResult(targetId, {
-        aiSummary: aiResult.aiSummary,
-        aiMood: aiResult.aiMood,
-        keywords: aiResult.keywords,
-        aiStatus: 'ready',
-      });
-
-      setNotice({
-        kind: 'success',
-        message: 'تم حفظ الذكرى وتنظيمها بالذكاء الاصطناعي بنجاح.',
-      });
-    } catch (aiErr) {
-      await updateMemoryAiResult(targetId, {
-        aiSummary: '',
-        aiMood: '',
-        keywords: [],
-        aiStatus: 'failed',
-      });
-
-      setNotice({
-        kind: 'warning',
-        message:
-          aiErr instanceof Error
-            ? `تم حفظ الذكرى بأمان، ولكن تعذر التنظيم الآلي: ${aiErr.message}`
-            : 'تم حفظ الذكرى بأمان، ولكن تعذر تنظيمها بالذكاء الاصطناعي حاليًا. يمكنك إعادة المحاولة من تفاصيل الذكرى.',
-      });
+          await updateMemoryAiResult(targetId, {
+            aiSummary: aiResult.aiSummary,
+            aiMood: aiResult.aiMood,
+            keywords: aiResult.keywords,
+            aiStatus: 'ready',
+          });
+        } catch (aiErr) {
+          await updateMemoryAiResult(targetId, {
+            aiSummary: '',
+            aiMood: '',
+            keywords: [],
+            aiStatus: 'failed',
+          }).catch(() => {});
+        }
+      })();
     }
   }
 
@@ -592,7 +666,6 @@ function MemoryWorkspace() {
         activeTabLabel={user ? TAB_LABELS[activeTab] : undefined}
         activeTheme={effectiveTheme}
         onChangeTheme={(pref) => void handleChangeTheme(pref)}
-        onSignIn={handleFocusEmailAuth}
       />
 
       {!authReady ? (
@@ -664,7 +737,17 @@ function MemoryWorkspace() {
         </main>
       ) : (
         <>
-          <main className="flex-1 max-w-5xl w-full mx-auto px-3 sm:px-5 pt-4 sm:pt-6 pb-20 space-y-4">
+          <main className="flex-1 max-w-5xl w-full mx-auto px-3 sm:px-5 pt-3 sm:pt-5 pb-20 space-y-3.5">
+            {/* Active Tab Label at the start of the workspace interface */}
+            <div className="flex items-center">
+              <span
+                className={`text-sm sm:text-base font-bold tracking-tight ${TAB_TITLE_ACCENTS[activeTab]}`}
+                style={{ fontFamily: 'var(--font-display)' }}
+              >
+                {TAB_LABELS[activeTab]}
+              </span>
+            </div>
+
             {/* Compact Status / Feedback Banner */}
             <AnimatePresence>
               {notice && (
@@ -773,6 +856,64 @@ function MemoryWorkspace() {
                   </div>
                 </div>
 
+                {/* Selection Mode Toolbar above Memories List */}
+                <AnimatePresence>
+                  {selectionMode && photoMemories.length > 0 && (
+                    <motion.div
+                      key="memories-selection-toolbar"
+                      role="region"
+                      aria-label="أدوات تحديد ومشاركة الذكريات"
+                      initial={{ opacity: 0, y: -6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                      className="bg-gradient-to-l from-blue-100/95 via-indigo-50/95 to-sky-100/90 dark:from-blue-950/80 dark:via-slate-900 dark:to-indigo-950/75 border border-blue-300/90 dark:border-blue-700/80 rounded-xl p-2.5 sm:px-3.5 sm:py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-xs"
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <CheckCircle2
+                          className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span className="text-xs sm:text-sm font-bold text-blue-900 dark:text-blue-200 font-tabular whitespace-nowrap">
+                          {validSelectedIds.size} محددة
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                        <button
+                          type="button"
+                          disabled={validSelectedIds.size === 0 || sharingSelected}
+                          onClick={() => void handleShareSelectedMemories()}
+                          className="min-h-[36px] px-3 py-1.5 inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-white bg-gradient-to-l from-blue-700 to-indigo-600 hover:from-blue-800 hover:to-indigo-700 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+                        >
+                          {sharingSelected ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          )}
+                          <span>{sharingSelected ? 'جاري التجهيز...' : 'مشاركة'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={handleSelectAllMemories}
+                          className="min-h-[36px] px-3 py-1.5 inline-flex items-center justify-center text-xs font-semibold text-blue-800 dark:text-blue-200 bg-white/85 dark:bg-slate-800 border border-blue-200 dark:border-blue-800 hover:bg-blue-50 dark:hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          تحديد الكل
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={handleCancelSelectionMode}
+                          className="min-h-[36px] px-3 py-1.5 inline-flex items-center justify-center text-xs font-medium text-slate-700 dark:text-slate-300 bg-white/75 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          إلغاء
+                        </button>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
                 {memoriesError && (
                   <div
                     role="alert"
@@ -835,6 +976,10 @@ function MemoryWorkspace() {
                           onToggleExpand={handleToggleExpand}
                           onOpenDetails={(mem) => setSelectedMemoryId(mem.id)}
                           onToggleFavorite={(mem) => void handleToggleFavorite(mem)}
+                          selectionMode={selectionMode}
+                          selectedIds={validSelectedIds}
+                          onLongPressSelect={handleEnterSelectionMode}
+                          onToggleSelect={handleToggleSelectMemory}
                         />
                       ) : (
                         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3 items-start">
@@ -846,6 +991,11 @@ function MemoryWorkspace() {
                               onToggleExpand={handleToggleExpand}
                               onOpenDetails={(mem) => setSelectedMemoryId(mem.id)}
                               onToggleFavorite={(mem) => void handleToggleFavorite(mem)}
+                              onDelete={(mem) => void handleDeleteMemory(mem)}
+                              selectionMode={selectionMode}
+                              isSelected={validSelectedIds.has(memory.id)}
+                              onLongPressSelect={handleEnterSelectionMode}
+                              onToggleSelect={handleToggleSelectMemory}
                             />
                           ))}
                         </div>

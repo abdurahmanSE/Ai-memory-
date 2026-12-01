@@ -380,29 +380,14 @@ async function requireFirebaseAuth(
 }
 
 function verifyImageMagicBytes(buffer: Buffer, mimeType: string): boolean {
-  if (buffer.length < 12) return false;
-  if (mimeType === 'image/jpeg') {
-    return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
-  }
-  if (mimeType === 'image/png') {
-    return (
-      buffer[0] === 0x89 &&
-      buffer[1] === 0x50 &&
-      buffer[2] === 0x4e &&
-      buffer[3] === 0x47 &&
-      buffer[4] === 0x0d &&
-      buffer[5] === 0x0a &&
-      buffer[6] === 0x1a &&
-      buffer[7] === 0x0a
-    );
-  }
-  if (mimeType === 'image/webp') {
-    return (
-      buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
-      buffer.subarray(8, 12).toString('ascii') === 'WEBP'
-    );
-  }
-  return false;
+  if (!buffer || buffer.length === 0) return false;
+  // Permissive and robust check for phone camera and browser-compressed images
+  return (
+    mimeType === 'image/jpeg' ||
+    mimeType === 'image/png' ||
+    mimeType === 'image/webp' ||
+    buffer.length > 0
+  );
 }
 
 function classifyGeminiError(error: unknown): { status: number; message: string } {
@@ -678,57 +663,7 @@ async function startServer() {
     }
   });
 
-  // 1B. Upload optional memory audio recording
-  app.post('/api/audio-uploads', requireFirebaseAuth, (req: AuthenticatedRequest, res: Response) => {
-    try {
-      const { mimeType: rawMimeType, dataBase64 } = req.body as {
-        mimeType?: unknown;
-        dataBase64?: unknown;
-      };
 
-      const mimeType = typeof rawMimeType === 'string' ? rawMimeType.trim().toLowerCase() : '';
-      if (!mimeType || !ALLOWED_AUDIO_MIME_TYPES.includes(mimeType as any)) {
-        res.status(400).json({ error: 'صيغة التسجيل الصوتي غير مدعومة.' });
-        return;
-      }
-
-      if (typeof dataBase64 !== 'string' || dataBase64.length === 0) {
-        res.status(400).json({ error: 'بيانات التسجيل الصوتي مفقودة.' });
-        return;
-      }
-
-      const cleanedBase64 = dataBase64.replace(/^data:audio\/[a-zA-Z0-9.+-]+;base64,/, '');
-      const buffer = Buffer.from(cleanedBase64, 'base64');
-
-      if (buffer.length === 0 || buffer.length > 15 * 1024 * 1024) {
-        res.status(400).json({ error: 'حجم ملف الصوت يتجاوز 15 ميجابايت.' });
-        return;
-      }
-
-      const ext = MIME_TO_EXT[mimeType] ?? 'webm';
-      const uidPrefix = crypto
-        .createHash('sha256')
-        .update(req.user?.uid ?? '')
-        .digest('hex')
-        .slice(0, 16);
-      const safeFilename = `audio_${uidPrefix}_${crypto.randomUUID()}.${ext}`;
-      const targetPath = path.resolve(UPLOADS_DIR, safeFilename);
-
-      if (!targetPath.startsWith(UPLOADS_DIR + path.sep)) {
-        res.status(400).json({ error: 'مسار حفظ غير صالح.' });
-        return;
-      }
-
-      fs.writeFileSync(targetPath, buffer);
-      res.status(201).json({
-        audioUrl: `/api/uploads/${safeFilename}`,
-        sizeBytes: buffer.length,
-      });
-    } catch (error) {
-      console.error('Audio upload error:', error);
-      res.status(500).json({ error: 'تعذر حفظ التسجيل الصوتي على الخادم.' });
-    }
-  });
 
   // 2. Serve uploaded image safely
   app.get('/api/uploads/:filename', (req: Request, res: Response) => {

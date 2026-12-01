@@ -4,7 +4,6 @@ import {
   ImagePlus,
   Loader2,
   MapPin,
-  Mic,
   RotateCcw,
   Sparkles,
   Star,
@@ -13,7 +12,6 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { requestImageDescription } from '../lib/memoriesService.ts';
-import { VoicePlayer } from './VoicePlayer.tsx';
 import {
   formatFileSizeArabic,
   getTodayIsoDate,
@@ -39,9 +37,6 @@ interface MemoryFormModalProps {
     imageFile: File | null;
     existingImageUrl: string;
     removeExistingImage: boolean;
-    audioBlob: Blob | null;
-    existingAudioUrl: string;
-    removeExistingAudio: boolean;
     autoOrganize: boolean;
   }) => Promise<void>;
 }
@@ -67,74 +62,12 @@ export function MemoryFormModal({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
-  const [audioPreviewUrl, setAudioPreviewUrl] = useState<string>('');
-  const [removeExistingAudio, setRemoveExistingAudio] = useState(false);
-  const [isRecording, setIsRecording] = useState(false);
-  const [recordingSeconds, setRecordingSeconds] = useState(0);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
-  const timerRef = useRef<any>(null);
-
   // AI photo description states (user can enable, trigger, cancel mid-flight, or revert to write manually)
   const [aiDescribing, setAiDescribing] = useState(false);
   const [aiDescribeError, setAiDescribeError] = useState<string | null>(null);
   const [previousDescriptionBeforeAi, setPreviousDescriptionBeforeAi] = useState<string | null>(null);
   const describeAbortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  async function startRecording() {
-    try {
-      setSubmitError(null);
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      audioChunksRef.current = [];
-      const recorder = new MediaRecorder(stream);
-      mediaRecorderRef.current = recorder;
-
-      recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) {
-          audioChunksRef.current.push(e.data);
-        }
-      };
-
-      recorder.onstop = () => {
-        const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
-        setAudioBlob(blob);
-        const url = URL.createObjectURL(blob);
-        setAudioPreviewUrl(url);
-        stream.getTracks().forEach((track) => track.stop());
-      };
-
-      recorder.start();
-      setIsRecording(true);
-      setRecordingSeconds(0);
-      timerRef.current = setInterval(() => {
-        setRecordingSeconds((s) => s + 1);
-      }, 1000);
-    } catch {
-      setSubmitError('تعذر الوصول إلى الميكروفون. يرجى التحقق من أذونات المتصفح.');
-      setIsRecording(false);
-    }
-  }
-
-  function stopRecording() {
-    if (mediaRecorderRef.current && isRecording) {
-      mediaRecorderRef.current.stop();
-      setIsRecording(false);
-      clearInterval(timerRef.current);
-    }
-  }
-
-  function deleteRecordedAudio() {
-    if (audioPreviewUrl && audioPreviewUrl.startsWith('blob:')) {
-      URL.revokeObjectURL(audioPreviewUrl);
-    }
-    setAudioBlob(null);
-    setAudioPreviewUrl('');
-    if (editingMemory && editingMemory.audioUrl) {
-      setRemoveExistingAudio(true);
-    }
-  }
 
   useEffect(() => {
     if (!isOpen) return;
@@ -146,7 +79,6 @@ export function MemoryFormModal({
       setLocation(editingMemory.location);
       setIsFavorite(editingMemory.isFavorite);
       setPreviewUrl(editingMemory.imageUrl);
-      setAudioPreviewUrl(editingMemory.audioUrl ?? '');
       setAutoOrganize(defaultAutoOrganize);
     } else {
       setTitle('');
@@ -156,16 +88,10 @@ export function MemoryFormModal({
       setLocation('');
       setIsFavorite(false);
       setPreviewUrl('');
-      setAudioPreviewUrl('');
       setAutoOrganize(defaultAutoOrganize);
     }
     setSelectedFile(null);
     setRemoveExistingImage(false);
-    setAudioBlob(null);
-    setRemoveExistingAudio(false);
-    setIsRecording(false);
-    setRecordingSeconds(0);
-    clearInterval(timerRef.current);
     setErrors({});
     setSubmitError(null);
     setSubmitting(false);
@@ -386,9 +312,6 @@ export function MemoryFormModal({
         imageFile: selectedFile,
         existingImageUrl: editingMemory?.imageUrl ?? '',
         removeExistingImage,
-        audioBlob,
-        existingAudioUrl: editingMemory?.audioUrl ?? '',
-        removeExistingAudio,
         autoOrganize,
       });
       onClose();
@@ -526,48 +449,7 @@ export function MemoryFormModal({
               </p>
             )}
 
-            {/* Voice Memory Recording Section */}
-            <div className="space-y-2 pt-1">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                  <Mic className="w-4 h-4 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
-                  التسجيل الصوتي للذكرى (اختياري)
-                </span>
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  سجل صوتك للتعبير عن اللحظة
-                </span>
-              </div>
 
-              {audioPreviewUrl ? (
-                <VoicePlayer audioUrl={audioPreviewUrl} onDelete={deleteRecordedAudio} />
-              ) : isRecording ? (
-                <div className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-900 text-rose-800 dark:text-rose-300">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-3 h-3 rounded-full bg-rose-600 animate-ping" />
-                    <span className="text-xs font-bold">
-                      جاري التسجيل... ({recordingSeconds} ثوانٍ)
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={stopRecording}
-                    className="px-3 py-1 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg cursor-pointer"
-                  >
-                    إيقاف التسجيل
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={startRecording}
-                  disabled={submitting}
-                  className="w-full flex items-center justify-center gap-2 p-3 border border-dashed border-indigo-300 dark:border-indigo-900/60 hover:border-indigo-500 dark:hover:border-indigo-400 rounded-xl bg-indigo-50/40 dark:bg-indigo-950/20 hover:bg-indigo-50/80 transition-colors text-xs font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer"
-                >
-                  <Mic className="w-4 h-4" aria-hidden="true" />
-                  <span>إضافة تسجيل صوتي (بدء التسجيل)</span>
-                </button>
-              )}
-            </div>
 
             {/* User Switch: Enable AI to describe photo/person OR Cancel/Manual description */}
             <div className="p-3 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-xl space-y-2.5">

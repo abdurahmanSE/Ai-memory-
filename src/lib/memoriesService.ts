@@ -91,16 +91,15 @@ export async function uploadMemoryImage(file: File): Promise<string> {
     throw new Error(validationError);
   }
 
-  const normalizedMime = file.type === 'image/jpg' ? 'image/jpeg' : file.type;
-  const dataBase64 = await fileToBase64(file);
+  const compressed = await prepareImagePayloadForAi(file);
   const headers = await getAuthHeaders();
   const response = await fetch('/api/uploads', {
     method: 'POST',
     headers,
     body: JSON.stringify({
       filename: file.name,
-      mimeType: normalizedMime,
-      dataBase64,
+      mimeType: compressed.mimeType,
+      dataBase64: compressed.dataBase64,
     }),
   });
 
@@ -116,44 +115,7 @@ export async function uploadMemoryImage(file: File): Promise<string> {
   return body.imageUrl;
 }
 
-function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        resolve(reader.result);
-      } else {
-        reject(new Error('تعذر قراءة ملف الصوت.'));
-      }
-    };
-    reader.onerror = () => reject(new Error('تعذر قراءة ملف الصوت.'));
-    reader.readAsDataURL(blob);
-  });
-}
 
-export async function uploadMemoryAudio(blob: Blob, mimeType = 'audio/webm'): Promise<string> {
-  const dataBase64 = await blobToBase64(blob);
-  const headers = await getAuthHeaders();
-  const response = await fetch('/api/audio-uploads', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      mimeType,
-      dataBase64,
-    }),
-  });
-
-  const body = (await response.json().catch(() => ({}))) as {
-    audioUrl?: string;
-    error?: string;
-  };
-
-  if (!response.ok || !body.audioUrl) {
-    throw new Error(body.error || 'تعذر رفع التسجيل الصوتي. يرجى المحاولة مرة أخرى.');
-  }
-
-  return body.audioUrl;
-}
 
 export async function deleteUploadedImage(imageUrl: string): Promise<void> {
   if (!imageUrl.startsWith('/api/uploads/')) return;
@@ -402,7 +364,6 @@ function mapApiMemory(data: Record<string, unknown>): MemoryRecord {
     location: typeof data.location === 'string' ? data.location : '',
     isFavorite: typeof data.isFavorite === 'boolean' ? data.isFavorite : false,
     imageUrl: String(data.imageUrl ?? ''),
-    audioUrl: typeof data.audioUrl === 'string' ? data.audioUrl : undefined,
     aiSummary: String(data.aiSummary ?? ''),
     aiMood: typeof data.aiMood === 'string' ? data.aiMood : '',
     keywords: sanitizeKeywords(data.keywords),
@@ -477,7 +438,6 @@ export function subscribeToUserMemories(
           location: typeof data.location === 'string' ? data.location : '',
           isFavorite: typeof data.isFavorite === 'boolean' ? data.isFavorite : false,
           imageUrl: String(data.imageUrl ?? ''),
-          audioUrl: typeof data.audioUrl === 'string' ? data.audioUrl : undefined,
           aiSummary: String(data.aiSummary ?? ''),
           aiMood: typeof data.aiMood === 'string' ? data.aiMood : '',
           keywords: sanitizeKeywords(data.keywords),
@@ -519,7 +479,6 @@ export async function createMemoryDocument(input: {
   location: string;
   isFavorite: boolean;
   imageUrl: string;
-  audioUrl?: string;
   aiStatus: AiStatus;
   aiSummary?: string;
   aiMood?: string;
@@ -544,7 +503,6 @@ export async function createMemoryDocument(input: {
         location: validation.sanitized.location,
         isFavorite: validation.sanitized.isFavorite,
         imageUrl: validation.sanitized.imageUrl,
-        audioUrl: input.audioUrl || undefined,
         aiSummary: (input.aiSummary ?? '').trim().slice(0, MEMORY_LIMITS.AI_SUMMARY_MAX),
         aiMood: (input.aiMood ?? '').trim().slice(0, MEMORY_LIMITS.AI_MOOD_MAX),
         keywords: sanitizeKeywords(input.keywords ?? []),
@@ -570,7 +528,6 @@ export async function createMemoryDocument(input: {
       location: validation.sanitized.location,
       isFavorite: validation.sanitized.isFavorite,
       imageUrl: validation.sanitized.imageUrl,
-      audioUrl: input.audioUrl || undefined,
       aiSummary: (input.aiSummary ?? '').trim().slice(0, MEMORY_LIMITS.AI_SUMMARY_MAX),
       aiMood: (input.aiMood ?? '').trim().slice(0, MEMORY_LIMITS.AI_MOOD_MAX),
       keywords: sanitizeKeywords(input.keywords ?? []),
@@ -644,7 +601,6 @@ export async function updateMemoryContent(
     location: string;
     isFavorite: boolean;
     imageUrl: string;
-    audioUrl?: string;
     aiSummary: string;
     aiMood: string;
     keywords: string[];
@@ -670,7 +626,6 @@ export async function updateMemoryContent(
         location: validation.sanitized.location,
         isFavorite: validation.sanitized.isFavorite,
         imageUrl: validation.sanitized.imageUrl,
-        audioUrl: input.audioUrl !== undefined ? input.audioUrl : null,
         aiSummary: input.aiSummary.trim().slice(0, MEMORY_LIMITS.AI_SUMMARY_MAX),
         aiMood: input.aiMood.trim().slice(0, MEMORY_LIMITS.AI_MOOD_MAX),
         keywords: sanitizeKeywords(input.keywords),
@@ -701,9 +656,6 @@ export async function updateMemoryContent(
       aiStatus: input.aiStatus,
       updatedAt: serverTimestamp(),
     };
-    if (input.audioUrl !== undefined) {
-      updatePayload.audioUrl = input.audioUrl || null;
-    }
     await updateDoc(doc(db, 'memories', memoryId), updatePayload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);

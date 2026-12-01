@@ -1,7 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
-  Download,
   Image as ImageIcon,
   Loader2,
   LogOut,
@@ -61,41 +60,6 @@ export function AccountView({
     onChangeTheme(nextTheme);
   }
 
-  function handleExportJson() {
-    const payload = {
-      exportedAt: new Date().toISOString(),
-      account: {
-        displayName: accountName,
-        email: user.email || '',
-      },
-      count: memories.length,
-      memories: memories.map((m) => ({
-        title: m.title,
-        description: m.description,
-        memoryDate: m.memoryDate,
-        category: m.category,
-        location: m.location,
-        isFavorite: m.isFavorite,
-        aiSummary: m.aiSummary,
-        aiMood: m.aiMood,
-        keywords: m.keywords,
-        aiStatus: m.aiStatus,
-      })),
-    };
-
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: 'application/json;charset=utf-8',
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `ai-memory-export-${new Date().toISOString().slice(0, 10)}.json`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
-  }
-
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setSaving(true);
@@ -125,7 +89,6 @@ export function AccountView({
           {user.email}
         </p>
 
-        {/* Name directly under Account in a distinct secondary color */}
         <h1
           id="account-view-title"
           className="text-lg sm:text-xl font-bold text-indigo-700 dark:text-indigo-400 leading-snug"
@@ -133,7 +96,6 @@ export function AccountView({
           {accountName}
         </h1>
 
-        {/* Only Photo Count directly underneath in a distinct accent color */}
         <div className="pt-2.5 border-t border-indigo-200/70 dark:border-indigo-900/50 flex items-center gap-2 text-sm">
           <ImageIcon className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" aria-hidden="true" />
           <span className="text-xs font-medium text-slate-700 dark:text-slate-300">عدد الصور:</span>
@@ -158,7 +120,7 @@ export function AccountView({
           </div>
         )}
 
-        {/* Wi-Fi Style Light / Dark Toggle Switch (System option removed) */}
+        {/* Light / Dark Toggle Switch */}
         <div className="p-3.5 bg-gradient-to-l from-amber-50/85 via-white/75 to-indigo-100/80 dark:from-slate-800/75 dark:via-indigo-950/50 dark:to-slate-800/75 border border-indigo-200/80 dark:border-indigo-900/60 rounded-xl flex items-center justify-between gap-3">
           <span className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100">
             مظهر الواجهة
@@ -247,22 +209,57 @@ export function AccountView({
         </button>
       </form>
 
-      {/* Data Tools & Sign Out */}
-      <div className="p-4 bg-gradient-to-l from-violet-50/90 via-indigo-50/80 to-rose-50/80 dark:from-slate-900 dark:via-indigo-950/40 dark:to-rose-950/30 border border-indigo-200/80 dark:border-indigo-900/60 rounded-xl flex flex-wrap items-center justify-between gap-2.5">
-        <button
-          type="button"
-          disabled={memories.length === 0}
-          onClick={handleExportJson}
-          className="h-9 px-3 inline-flex items-center gap-1.5 text-xs font-medium text-indigo-800 dark:text-indigo-200 bg-white/80 dark:bg-slate-800 border border-indigo-200 dark:border-indigo-800 hover:bg-white dark:hover:bg-slate-700 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <Download className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>تصدير JSON</span>
-        </button>
+      {/* All Memories Section */}
+      <div className="p-4 sm:p-5 bg-gradient-to-br from-indigo-50/90 via-purple-50/80 to-blue-50/80 dark:from-slate-900 dark:via-indigo-950/45 dark:to-slate-900 border border-indigo-200/80 dark:border-indigo-900/60 rounded-xl space-y-3">
+        <h2 className="text-sm font-bold text-indigo-800 dark:text-indigo-300 flex items-center justify-between">
+          <span>جميع الذكريات</span>
+          <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
+            {memories.length} ذكرى
+          </span>
+        </h2>
 
+        {memories.length === 0 ? (
+          <p className="text-xs text-slate-500 dark:text-slate-400 py-2 text-center">
+            لا توجد ذكريات محفوظة للمشاركة بعد.
+          </p>
+        ) : (
+          <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+            {memories.map((memory) => (
+              <div
+                key={memory.id}
+                className="p-3 bg-white/80 dark:bg-slate-800/80 border border-indigo-100 dark:border-indigo-900/50 rounded-lg flex items-center gap-2.5"
+              >
+                {memory.imageUrl ? (
+                  <img
+                    src={memory.imageUrl}
+                    alt={memory.title}
+                    className="w-10 h-10 rounded-lg object-cover shrink-0 border border-slate-200 dark:border-slate-700"
+                  />
+                ) : (
+                  <div className="w-10 h-10 rounded-lg bg-indigo-100 dark:bg-indigo-950 flex items-center justify-center shrink-0 text-indigo-600 dark:text-indigo-400">
+                    <ImageIcon className="w-5 h-5" aria-hidden="true" />
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                    {memory.title}
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    {memory.description || memory.aiSummary || memory.category}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Sign Out */}
+      <div className="p-4 bg-gradient-to-l from-violet-50/90 via-indigo-50/80 to-rose-50/80 dark:from-slate-900 dark:via-indigo-950/40 dark:to-rose-950/30 border border-indigo-200/80 dark:border-indigo-900/60 rounded-xl flex items-center justify-end">
         <button
           type="button"
           onClick={() => void onSignOut()}
-          className="h-9 px-3 inline-flex items-center gap-1.5 text-xs font-medium text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="h-9 px-3.5 inline-flex items-center gap-1.5 text-xs font-medium text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
           <span>تسجيل الخروج</span>

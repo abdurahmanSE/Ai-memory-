@@ -1,14 +1,14 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type TouchEvent } from 'react';
 import {
+  Check,
   ChevronDown,
   ChevronUp,
   Image as ImageIcon,
-  Mic,
   Star,
+  Trash2,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { MemoryRecord } from '../types/memory.ts';
-import { VoicePlayer } from './VoicePlayer.tsx';
 
 interface MemoryCardProps {
   memory: MemoryRecord;
@@ -16,6 +16,11 @@ interface MemoryCardProps {
   onToggleExpand: (memoryId: string) => void;
   onOpenDetails: (memory: MemoryRecord) => void;
   onToggleFavorite: (memory: MemoryRecord) => void;
+  onDelete?: (memory: MemoryRecord) => void;
+  selectionMode?: boolean;
+  isSelected?: boolean;
+  onLongPressSelect?: (memory: MemoryRecord) => void;
+  onToggleSelect?: (memory: MemoryRecord) => void;
   matchReason?: string;
 }
 
@@ -25,24 +30,180 @@ export function MemoryCard({
   onToggleExpand,
   onOpenDetails,
   onToggleFavorite,
+  onDelete,
+  selectionMode = false,
+  isSelected = false,
+  onLongPressSelect,
+  onToggleSelect,
   matchReason,
 }: MemoryCardProps) {
   const [imageBroken, setImageBroken] = useState(false);
+  const [showDeletePrompt, setShowDeletePrompt] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const justLongPressedRef = useRef(false);
+
+  function clearLongPressTimer() {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }
+
+  useEffect(() => {
+    return () => clearLongPressTimer();
+  }, []);
+
+  function startLongPressTimer() {
+    clearLongPressTimer();
+    justLongPressedRef.current = false;
+
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      justLongPressedRef.current = true;
+      window.setTimeout(() => {
+        justLongPressedRef.current = false;
+      }, 400);
+
+      if (onLongPressSelect) {
+        onLongPressSelect(memory);
+      } else if (onDelete) {
+        setShowDeletePrompt(true);
+      }
+    }, 500);
+  }
+
+  function handleTouchStart(e: TouchEvent<HTMLElement>) {
+    if (selectionMode || (!onLongPressSelect && !onDelete)) return;
+    const touch = e.touches[0];
+    if (touch) {
+      touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+    }
+    startLongPressTimer();
+  }
+
+  function handleTouchMove(e: TouchEvent<HTMLElement>) {
+    if (!touchStartRef.current) return;
+    const touch = e.touches[0];
+    if (!touch) return;
+    const dx = touch.clientX - touchStartRef.current.x;
+    const dy = touch.clientY - touchStartRef.current.y;
+    if (Math.hypot(dx, dy) > 10) {
+      clearLongPressTimer();
+      touchStartRef.current = null;
+    }
+  }
+
+  function handleTouchEnd() {
+    clearLongPressTimer();
+    touchStartRef.current = null;
+  }
+
+  function handleMouseDown(e: MouseEvent<HTMLElement>) {
+    if (e.button !== 0 || selectionMode || (!onLongPressSelect && !onDelete)) return;
+    startLongPressTimer();
+  }
+
+  function handleClickCapture(e: MouseEvent<HTMLElement>) {
+    if (justLongPressedRef.current) {
+      justLongPressedRef.current = false;
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+
+    if (selectionMode && onToggleSelect) {
+      e.preventDefault();
+      e.stopPropagation();
+      onToggleSelect(memory);
+    }
+  }
 
   return (
     <article
-      className={`bg-gradient-to-br from-sky-50/95 via-blue-50/85 to-indigo-100/80 dark:from-slate-900 dark:via-blue-950/50 dark:to-indigo-950/45 border rounded-xl overflow-hidden transition-colors flex flex-col ${
-        isExpanded
+      onContextMenu={(e) => {
+        if (!onLongPressSelect && !onDelete) return;
+        e.preventDefault();
+        clearLongPressTimer();
+        if (onLongPressSelect) {
+          if (!selectionMode && !justLongPressedRef.current) {
+            onLongPressSelect(memory);
+          }
+        } else if (onDelete) {
+          setShowDeletePrompt(true);
+        }
+      }}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchEnd}
+      onMouseDown={handleMouseDown}
+      onMouseUp={clearLongPressTimer}
+      onMouseLeave={clearLongPressTimer}
+      onClickCapture={handleClickCapture}
+      aria-selected={selectionMode ? isSelected : undefined}
+      className={`relative bg-gradient-to-br from-sky-50/95 via-blue-50/85 to-indigo-100/80 dark:from-slate-900 dark:via-blue-950/50 dark:to-indigo-950/45 border rounded-xl overflow-hidden transition-all flex flex-col ${
+        onLongPressSelect ? 'select-none' : ''
+      } ${
+        selectionMode ? 'cursor-pointer' : ''
+      } ${
+        selectionMode && isSelected
+          ? 'border-blue-600 dark:border-blue-400 ring-2 ring-blue-500/30 dark:ring-blue-400/25'
+          : isExpanded
           ? 'col-span-2 sm:col-span-1 border-blue-600 dark:border-blue-500'
           : 'border-blue-200/80 dark:border-blue-900/60 hover:border-indigo-300 dark:hover:border-indigo-700'
       }`}
     >
+      {selectionMode && (
+        <span
+          aria-hidden="true"
+          className={`absolute top-2 left-2 z-20 w-6 h-6 rounded-full border-2 flex items-center justify-center transition-colors shadow-xs ${
+            isSelected
+              ? 'bg-blue-600 border-blue-600 text-white dark:bg-blue-500 dark:border-blue-500'
+              : 'bg-white/90 dark:bg-slate-900/90 border-slate-300 dark:border-slate-600 text-transparent'
+          }`}
+        >
+          <Check className="w-3.5 h-3.5" strokeWidth={2.75} />
+        </span>
+      )}
+
+      {showDeletePrompt && !selectionMode && (
+        <div className="absolute inset-0 z-30 bg-slate-900/90 backdrop-blur-[2px] flex flex-col items-center justify-center p-3 text-center space-y-2.5 text-white">
+          <div className="flex items-center gap-1.5 text-rose-400 text-xs font-bold">
+            <Trash2 className="w-4 h-4" aria-hidden="true" />
+            <span>حذف هذه الذكرى؟</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowDeletePrompt(false);
+                if (onDelete) onDelete(memory);
+              }}
+              className="px-3.5 py-1.5 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white rounded-lg cursor-pointer"
+            >
+              تأكيد الحذف
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowDeletePrompt(false);
+              }}
+              className="px-3.5 py-1.5 text-xs font-medium bg-slate-700 hover:bg-slate-600 text-slate-200 rounded-lg cursor-pointer"
+            >
+              إلغاء
+            </button>
+          </div>
+        </div>
+      )}
       {/* Compact Thumbnail Trigger */}
       {memory.imageUrl && (
         <button
           type="button"
           onClick={() => onToggleExpand(memory.id)}
-          aria-expanded={isExpanded}
+          aria-expanded={selectionMode ? undefined : isExpanded}
           className={`w-full bg-slate-100 dark:bg-slate-800 border-b border-slate-100 dark:border-slate-800 overflow-hidden block cursor-pointer ${
             isExpanded ? 'aspect-[16/10] max-h-48' : 'aspect-[4/3] max-h-28 sm:max-h-32'
           }`}
@@ -71,7 +232,7 @@ export function MemoryCard({
         <button
           type="button"
           onClick={() => onToggleExpand(memory.id)}
-          aria-expanded={isExpanded}
+          aria-expanded={selectionMode ? undefined : isExpanded}
           className="text-right flex-1 min-w-0 space-y-0.5 cursor-pointer"
         >
           <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[10px] text-slate-500 dark:text-slate-400">
@@ -118,7 +279,7 @@ export function MemoryCard({
             type="button"
             onClick={() => onToggleExpand(memory.id)}
             aria-label={isExpanded ? 'إخفاء الوصف' : 'عرض الوصف'}
-            aria-expanded={isExpanded}
+            aria-expanded={selectionMode ? undefined : isExpanded}
             className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
           >
             {isExpanded ? (

@@ -25,7 +25,6 @@ export interface MemoryRecord {
   location: string;
   isFavorite: boolean;
   imageUrl: string;
-  audioUrl?: string;
   aiSummary: string;
   aiMood: string;
   keywords: string[];
@@ -42,7 +41,6 @@ export interface MemoryFormValues {
   location: string;
   isFavorite: boolean;
   imageUrl: string;
-  audioUrl?: string;
   autoOrganize: boolean;
 }
 
