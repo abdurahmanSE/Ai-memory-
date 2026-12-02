@@ -1,8 +1,13 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+dotenv.config({ quiet: true });
+if (fs.existsSync('/etc/secrets/.env')) {
+  dotenv.config({ path: '/etc/secrets/.env', quiet: true });
+}
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
@@ -155,10 +160,32 @@ const GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || 'gemini-4-hydrogen';
 const GEMINI_FALLBACK_MODEL = 'gemini-3.1-flash-lite';
 
 function resolveGeminiApiKey(): string {
-  const raw =
-    process.env.GEMINI_API_KEY ??
-    process.env.GOOGLE_API_KEY ??
-    '';
+  const candidateKeys = [
+    'GEMINI_API_KEY',
+    'GOOGLE_API_KEY',
+    'GOOGLE_GEMINI_API_KEY',
+    'GEMINI_KEY',
+    'API_KEY',
+  ];
+
+  let raw = '';
+  for (const key of candidateKeys) {
+    const val = process.env[key];
+    if (typeof val === 'string' && val.trim().length > 0) {
+      raw = val;
+      break;
+    }
+  }
+
+  if (!raw) {
+    for (const [envKey, envVal] of Object.entries(process.env)) {
+      if (candidateKeys.includes(envKey.trim()) && typeof envVal === 'string' && envVal.trim()) {
+        raw = envVal;
+        break;
+      }
+    }
+  }
+
   const cleaned = raw.trim().replace(/^["']|["']$/g, '').trim();
   if (!cleaned || cleaned === 'MY_GEMINI_API_KEY') {
     return '';
