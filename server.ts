@@ -150,8 +150,24 @@ const ALLOWED_AUDIO_MIME_TYPES = [
 ] as const;
 
 // Shared Gemini server client (key remains strictly server-side)
+const HAS_CUSTOM_GEMINI_MODEL = Boolean(process.env.GEMINI_MODEL?.trim());
+const GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || 'gemini-4-hydrogen';
+const GEMINI_FALLBACK_MODEL = 'gemini-3.1-flash-lite';
+
+function resolveGeminiApiKey(): string {
+  const raw =
+    process.env.GEMINI_API_KEY ??
+    process.env.GOOGLE_API_KEY ??
+    '';
+  const cleaned = raw.trim().replace(/^["']|["']$/g, '').trim();
+  if (!cleaned || cleaned === 'MY_GEMINI_API_KEY') {
+    return '';
+  }
+  return cleaned;
+}
+
 function createGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = resolveGeminiApiKey();
   if (!apiKey) {
     throw new Error('GEMINI_API_KEY_MISSING');
   }
@@ -405,15 +421,30 @@ function classifyGeminiError(error: unknown): { status: number; message: string 
     };
   }
   if (raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED')) {
+    const isDailyQuota =
+      raw.includes('per day') || raw.includes('PerDay') || raw.includes('FreeTier');
     return {
       status: 429,
-      message: 'تم الوصول مؤقتًا إلى حد استخدام خدمة الذكاء الاصطناعي. يرجى المحاولة بعد قليل.',
+      message: isDailyQuota
+        ? 'تم بلوغ الحد اليومي المجاني لطلبات الذكاء الاصطناعي حاليًا. يمكنك المحاولة لاحقًا أو الترقية لخطة مدفوعة أو كتابة الوصف يدويًا.'
+        : 'تم الوصول مؤقتًا إلى حد استخدام خدمة الذكاء الاصطناعي. يرجى المحاولة بعد قليل.',
     };
   }
-  if (raw.includes('403') || raw.includes('PERMISSION_DENIED') || raw.includes('API_KEY_INVALID')) {
+  if (
+    raw.includes('403') ||
+    raw.includes('PERMISSION_DENIED') ||
+    raw.includes('API_KEY_INVALID') ||
+    raw.includes('API key not valid')
+  ) {
     return {
       status: 502,
       message: 'تعذر التحقق من مفتاح خدمة الذكاء الاصطناعي على الخادم.',
+    };
+  }
+  if (raw.includes('404') || raw.includes('NOT_FOUND')) {
+    return {
+      status: 502,
+      message: 'نموذج الذكاء الاصطناعي المحدد غير متاح حاليًا لمفتاح الخادم.',
     };
   }
   return {
@@ -446,7 +477,16 @@ function parseGeminiJson<T>(rawText: string): T {
   }
 }
 
-async function generateContentWithRetry(
+function isQuotaOrModelUnavailableError(msg: string): boolean {
+  return (
+    msg.includes('429') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('404') ||
+    msg.includes('NOT_FOUND')
+  );
+}
+
+async function generateContentOnce(
   ai: GoogleGenAI,
   params: Parameters<GoogleGenAI['models']['generateContent']>[0],
   maxAttempts = 2
@@ -472,7 +512,8 @@ async function generateContentWithRetry(
         msg === 'GEMINI_API_KEY_MISSING' ||
         msg.includes('400') ||
         msg.includes('403') ||
-        msg.includes('API_KEY_INVALID')
+        msg.includes('API_KEY_INVALID') ||
+        isQuotaOrModelUnavailableError(msg)
       ) {
         throw error;
       }
@@ -484,6 +525,46 @@ async function generateContentWithRetry(
   throw lastError;
 }
 
+async function generateContentWithRetry(
+  ai: GoogleGenAI,
+  params: Parameters<GoogleGenAI['models']['generateContent']>[0],
+  maxAttempts = 2
+) {
+  try {
+    return await generateContentOnce(ai, params, maxAttempts);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (
+      !HAS_CUSTOM_GEMINI_MODEL &&
+      params.model === GEMINI_MODEL &&
+      GEMINI_MODEL !== GEMINI_FALLBACK_MODEL &&
+      isQuotaOrModelUnavailableError(msg)
+    ) {
+      console.warn(
+        `Gemini primary model (${GEMINI_MODEL}) unavailable/quota-limited; falling back to ${GEMINI_FALLBACK_MODEL}.`
+      );
+      return await generateContentOnce(
+        ai,
+        {
+          ...params,
+          model: GEMINI_FALLBACK_MODEL,
+        },
+        1
+      );
+    }
+    throw error;
+  }
+}
+
+function logGeminiRouteFailure(routeLabel: string, error: unknown, status: number): void {
+  if (status < 500 || status === 503) {
+    const summary = error instanceof Error ? error.message.slice(0, 220) : String(error).slice(0, 220);
+    console.warn(`${routeLabel} (${status}): ${summary}`);
+    return;
+  }
+  console.error(`${routeLabel}:`, error);
+}
+
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
@@ -491,7 +572,7 @@ async function startServer() {
 
   // Lightweight health check for deployment / proxy verification
   app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({ ok: true });
+    res.json({ ok: true, aiConfigured: Boolean(resolveGeminiApiKey()) });
   });
 
   // 0. Email & Password Authentication (scrypt-hashed, server-verified Bearer token)
@@ -807,7 +888,7 @@ async function startServer() {
         : 'صف محتوى هذه الصورة بدقة ووضوح باللغة العربية كذكرى شخصية محفوظة.';
 
       const response = await generateContentWithRetry(ai, {
-        model: 'gemini-4-hydrogen',
+        model: GEMINI_MODEL,
         contents: { parts: [imagePart, { text: promptText }] },
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -887,8 +968,8 @@ async function startServer() {
         keywords,
       });
     } catch (error) {
-      console.error('AI describe-image error:', error);
       const classified = classifyGeminiError(error);
+      logGeminiRouteFailure('AI describe-image error', error, classified.status);
       res.status(classified.status).json({ error: classified.message });
     }
   });
@@ -948,7 +1029,7 @@ async function startServer() {
         : textPrompt;
 
       const response = await generateContentWithRetry(ai, {
-        model: 'gemini-4-hydrogen',
+        model: GEMINI_MODEL,
         contents,
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -1021,8 +1102,8 @@ async function startServer() {
 
       res.json({ aiSummary, aiMood, suggestedCategory, keywords });
     } catch (error) {
-      console.error('AI organize error:', error);
       const classified = classifyGeminiError(error);
+      logGeminiRouteFailure('AI organize error', error, classified.status);
       res.status(classified.status).json({ error: classified.message });
     }
   });
@@ -1106,7 +1187,7 @@ async function startServer() {
       const prompt = `سؤال المستخدم:\n${trimmedQuery}\n\nالذكريات المحفوظة (المصدر الوحيد المسموح):\n${contextPayload}`;
 
       const response = await generateContentWithRetry(ai, {
-        model: 'gemini-4-hydrogen',
+        model: GEMINI_MODEL,
         contents: prompt,
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -1189,8 +1270,8 @@ async function startServer() {
         matches: isFound ? verifiedMatches : [],
       });
     } catch (error) {
-      console.error('AI search error:', error);
       const classified = classifyGeminiError(error);
+      logGeminiRouteFailure('AI search error', error, classified.status);
       res.status(classified.status).json({ error: classified.message });
     }
   });
@@ -1236,7 +1317,7 @@ async function startServer() {
       const ai = createGeminiClient();
       const prompt = `الذكريات المحفوظة:\n${JSON.stringify(sanitizedMemories)}`;
       const response = await generateContentWithRetry(ai, {
-        model: 'gemini-4-hydrogen',
+        model: GEMINI_MODEL,
         contents: prompt,
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -1302,8 +1383,8 @@ async function startServer() {
         highlights,
       });
     } catch (error) {
-      console.error('AI recap error:', error);
       const classified = classifyGeminiError(error);
+      logGeminiRouteFailure('AI recap error', error, classified.status);
       res.status(classified.status).json({ error: classified.message });
     }
   });
@@ -1752,6 +1833,12 @@ async function startServer() {
         }
       });
     });
+  }
+
+  if (!resolveGeminiApiKey()) {
+    console.warn(
+      'GEMINI_API_KEY is not configured in environment variables. AI features will return 503 until GEMINI_API_KEY is set.'
+    );
   }
 
   const port = Number(process.env.PORT) || 3000;
